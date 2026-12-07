@@ -68,8 +68,61 @@ CREATE TABLE IF NOT EXISTS cure_bays (
   probe_ok INTEGER NOT NULL DEFAULT 1,
   target_c REAL NOT NULL,
   status TEXT NOT NULL DEFAULT '空闲',
-  current_job_id INTEGER DEFAULT NULL
+  current_job_id INTEGER DEFAULT NULL,
+  door_closed INTEGER NOT NULL DEFAULT 1,
+  heating_on INTEGER NOT NULL DEFAULT 0
 );
+
+-- 房位传感器日志：房门磁吸（door_magnetic: open/closed）与温控探头
+-- （temperature_probe: ok/broken，可带 reading_c）的审计流水。
+CREATE TABLE IF NOT EXISTS bay_sensor_log (
+  id INTEGER PRIMARY KEY,
+  bay_id INTEGER NOT NULL REFERENCES cure_bays(id),
+  sensor TEXT NOT NULL,
+  state TEXT NOT NULL,
+  reading_c REAL DEFAULT NULL,
+  detail TEXT DEFAULT '',
+  recorded_at TEXT NOT NULL,
+  operator TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sensor_log_bay ON bay_sensor_log(bay_id, sensor, id);
+
+-- 房门磁吸日志的专用只读视图（题面「房门磁吸日志」读取面）。
+CREATE VIEW IF NOT EXISTS bay_door_log AS
+  SELECT id, bay_id, state, recorded_at, operator, detail AS note
+  FROM bay_sensor_log
+  WHERE sensor = 'door_magnetic';
+
+-- 固化计时行：path='formal' 为甲路径正式计时（指标/报表只认它）；
+-- path='shadow' 为乙路径断线影子计时，升正后 formal 行从 0 起算。
+CREATE TABLE IF NOT EXISTS cure_timers (
+  id INTEGER PRIMARY KEY,
+  bay_id INTEGER NOT NULL REFERENCES cure_bays(id),
+  job_id INTEGER NOT NULL REFERENCES casting_jobs(id),
+  path TEXT NOT NULL DEFAULT 'formal',
+  state TEXT NOT NULL DEFAULT 'running',
+  started_at TEXT NOT NULL,
+  last_tick_at TEXT NOT NULL,
+  ended_at TEXT DEFAULT '',
+  elapsed_seconds INTEGER NOT NULL DEFAULT 0,
+  promoted_from_id INTEGER DEFAULT NULL,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_cure_timers_job ON cure_timers(job_id, path, state);
+CREATE INDEX IF NOT EXISTS idx_cure_timers_bay ON cure_timers(bay_id, path, state);
+
+-- 起表门禁拒条落库：固化页据此长期展示拒绝原因，而不是只弹一句。
+CREATE TABLE IF NOT EXISTS cure_start_rejections (
+  id INTEGER PRIMARY KEY,
+  bay_id INTEGER NOT NULL REFERENCES cure_bays(id),
+  job_id INTEGER,
+  path TEXT NOT NULL DEFAULT 'formal',
+  reason TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  operator TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_rejections_bay ON cure_start_rejections(bay_id, id);
 
 CREATE TABLE IF NOT EXISTS casting_jobs (
   id INTEGER PRIMARY KEY,
@@ -151,7 +204,21 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """对旧库补齐 resincast-06 新增列（CREATE TABLE IF NOT EXISTS 不改既有表）。"""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(cure_bays)").fetchall()}
+    if "door_closed" not in cols:
+        conn.execute(
+            "ALTER TABLE cure_bays ADD COLUMN door_closed INTEGER NOT NULL DEFAULT 1"
+        )
+    if "heating_on" not in cols:
+        conn.execute(
+            "ALTER TABLE cure_bays ADD COLUMN heating_on INTEGER NOT NULL DEFAULT 0"
+        )
 
 
 def _insert_user(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
@@ -217,8 +284,9 @@ def _insert_mold(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
 def _insert_bay(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
     conn.execute(
         """INSERT OR IGNORE INTO cure_bays
-        (id, bay_code, zone, probe_ok, target_c, status, current_job_id)
-        VALUES (?,?,?,?,?,?,?)""",
+        (id, bay_code, zone, probe_ok, target_c, status, current_job_id,
+         door_closed, heating_on)
+        VALUES (?,?,?,?,?,?,?,?,?)""",
         (
             row["id"],
             row["bay_code"],
@@ -227,6 +295,49 @@ def _insert_bay(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
             row["target_c"],
             row.get("status", "空闲"),
             row.get("current_job_id"),
+            row.get("door_closed", 1),
+            row.get("heating_on", 0),
+        ),
+    )
+
+
+def _insert_sensor_log(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO bay_sensor_log
+        (id, bay_id, sensor, state, reading_c, detail, recorded_at, operator)
+        VALUES (?,?,?,?,?,?,?,?)""",
+        (
+            row["id"],
+            row["bay_id"],
+            row["sensor"],
+            row["state"],
+            row.get("reading_c"),
+            row.get("detail", ""),
+            row["recorded_at"],
+            row.get("operator", ""),
+        ),
+    )
+
+
+def _insert_timer(conn: sqlite3.Connection, row: dict[str, Any]) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO cure_timers
+        (id, bay_id, job_id, path, state, started_at, last_tick_at, ended_at,
+         elapsed_seconds, promoted_from_id, operator, note)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            row["id"],
+            row["bay_id"],
+            row["job_id"],
+            row.get("path", "formal"),
+            row.get("state", "running"),
+            row["started_at"],
+            row.get("last_tick_at", row["started_at"]),
+            row.get("ended_at", ""),
+            row.get("elapsed_seconds", 0),
+            row.get("promoted_from_id"),
+            row.get("operator", ""),
+            row.get("note", ""),
         ),
     )
 
@@ -295,8 +406,13 @@ def load_seed(conn: sqlite3.Connection, fixture_path: Path | None = None) -> Non
         _insert_mold(conn, m)
     for b in data.get("cure_bays", []):
         _insert_bay(conn, b)
+    for s in data.get("bay_sensor_log", []):
+        _insert_sensor_log(conn, s)
     for j in data.get("casting_jobs", []):
         _insert_job(conn, j)
+    # 计时行外键指向 casting_jobs，必须在工单入库之后再装
+    for t in data.get("cure_timers", []):
+        _insert_timer(conn, t)
     for s in data.get("hardness_samples", []):
         _insert_sample(conn, s)
     conn.commit()

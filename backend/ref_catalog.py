@@ -43,6 +43,19 @@ RESIN_NOTE_BLOCKS: list[str] = [
 
 def handbook_sections() -> list[dict[str, str]]:
     sections: list[dict[str, str]] = []
+    sections.append(
+        {
+            "id": "probe-reset-mantra-f06",
+            "title": "南排固化房探头断线复位口诀（resincast-06）",
+            "body": (
+                "一看：探头线是否垂地、接头是否脱开；二擦：擦净探头金属针与插座；"
+                "三插：重新插紧并扣好卡扣；四等：看固化页温度读数是否回显目标值"
+                "（如南排 BAY-S1 目标 38℃）。读数空白就是探头仍无效，黄灯只准当故障，"
+                "不准当在固化；房门磁吸未闭合同样禁止起表。口诀只是复位指引，"
+                "不能代替探头有读数——必须以温度栏出现真实读数、门禁放行后方可起表。"
+            ),
+        }
+    )
     for i, block in enumerate(RESIN_NOTE_BLOCKS, start=1):
         sections.append({"id": f"note-{i:02d}", "title": f"浇铸须知 {i}", "body": block})
     for spec in MOLD_SERIES:

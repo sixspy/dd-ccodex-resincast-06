@@ -116,7 +116,9 @@
       "probe_ok": 1,
       "target_c": 42.0,
       "status": "固化中",
-      "current_job_id": 3
+      "current_job_id": 3,
+      "door_closed": 1,
+      "heating_on": 1
     },
     {
       "id": 2,
@@ -124,8 +126,10 @@
       "zone": "北排",
       "probe_ok": 1,
       "target_c": 40.0,
-      "status": "空闲",
-      "current_job_id": null
+      "status": "固化中",
+      "current_job_id": 5,
+      "door_closed": 1,
+      "heating_on": 1
     },
     {
       "id": 3,
@@ -134,7 +138,81 @@
       "probe_ok": 0,
       "target_c": 38.0,
       "status": "空闲",
-      "current_job_id": null
+      "current_job_id": null,
+      "door_closed": 0,
+      "heating_on": 0
+    }
+  ],
+  "bay_sensor_log": [
+    {
+      "id": 1,
+      "bay_id": 1,
+      "sensor": "door_magnetic",
+      "state": "closed",
+      "reading_c": null,
+      "detail": "北排 BAY-N1 房门磁吸闭合",
+      "recorded_at": "2025-11-30T09:55:00+00:00",
+      "operator": "cast01"
+    },
+    {
+      "id": 2,
+      "bay_id": 2,
+      "sensor": "door_magnetic",
+      "state": "closed",
+      "reading_c": null,
+      "detail": "北排 BAY-N2 房门磁吸闭合",
+      "recorded_at": "2025-12-01T07:55:00+00:00",
+      "operator": "cast01"
+    },
+    {
+      "id": 3,
+      "bay_id": 3,
+      "sensor": "door_magnetic",
+      "state": "open",
+      "reading_c": null,
+      "detail": "南排 BAY-S1 房门磁吸未闭合，探头线垂在地上",
+      "recorded_at": "2025-12-01T07:58:00+00:00",
+      "operator": "cast01"
+    },
+    {
+      "id": 4,
+      "bay_id": 3,
+      "sensor": "temperature_probe",
+      "state": "broken",
+      "reading_c": null,
+      "detail": "温控探头断线，目标 38℃ 无读数；黄灯为故障态",
+      "recorded_at": "2025-12-01T07:58:30+00:00",
+      "operator": "cast01"
+    }
+  ],
+  "cure_timers": [
+    {
+      "id": 1,
+      "bay_id": 1,
+      "job_id": 3,
+      "path": "formal",
+      "state": "running",
+      "started_at": "2025-11-30T12:00:00+00:00",
+      "last_tick_at": "2025-11-30T12:00:00+00:00",
+      "ended_at": "",
+      "elapsed_seconds": 14400,
+      "promoted_from_id": null,
+      "operator": "cast01",
+      "note": "北排 BAY-N1 42℃ 试铸正式计时"
+    },
+    {
+      "id": 2,
+      "bay_id": 2,
+      "job_id": 5,
+      "path": "formal",
+      "state": "running",
+      "started_at": "2025-12-01T08:00:00+00:00",
+      "last_tick_at": "2025-12-01T08:00:00+00:00",
+      "ended_at": "",
+      "elapsed_seconds": 5400,
+      "promoted_from_id": null,
+      "operator": "cast01",
+      "note": "北排 BAY-N2 40℃ 正常固化"
     }
   ],
   "casting_jobs": [
@@ -221,6 +299,27 @@
       "updated_at": "2025-11-27T16:00:00+00:00",
       "operator": "cast01",
       "note": ""
+    },
+    {
+      "id": 5,
+      "job_code": "RC-251201-05",
+      "mold_id": 2,
+      "recipe_id": 2,
+      "pail_id": 2,
+      "status": "固化中",
+      "is_trial": 0,
+      "pour_weight_g": 1600,
+      "return_weight_g": 140,
+      "vacuum_kpa": 90,
+      "clamp_ok": 1,
+      "archived": 0,
+      "hardness_prefilled": 0,
+      "demold_checked": 0,
+      "bay_id": 2,
+      "created_at": "2025-12-01T07:30:00+00:00",
+      "updated_at": "2025-12-01T08:00:00+00:00",
+      "operator": "cast01",
+      "note": "北排 BAY-N2 40℃ 正常固化，不受南排事件影响"
     }
   ],
   "hardness_samples": [

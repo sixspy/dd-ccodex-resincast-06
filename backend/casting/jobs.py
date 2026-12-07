@@ -44,10 +44,11 @@ def list_jobs(
     if status:
         rows = conn.execute(
             """
-            SELECT j.*, m.mold_code, r.recipe_code
+            SELECT j.*, m.mold_code, r.recipe_code, b.bay_code
             FROM casting_jobs j
             JOIN molds m ON m.id = j.mold_id
             JOIN resin_recipes r ON r.id = j.recipe_id
+            LEFT JOIN cure_bays b ON b.id = j.bay_id
             WHERE j.status = ?
             ORDER BY j.updated_at DESC
             LIMIT ?
@@ -57,10 +58,11 @@ def list_jobs(
     else:
         rows = conn.execute(
             """
-            SELECT j.*, m.mold_code, r.recipe_code
+            SELECT j.*, m.mold_code, r.recipe_code, b.bay_code
             FROM casting_jobs j
             JOIN molds m ON m.id = j.mold_id
             JOIN resin_recipes r ON r.id = j.recipe_id
+            LEFT JOIN cure_bays b ON b.id = j.bay_id
             ORDER BY j.updated_at DESC
             LIMIT ?
             """,

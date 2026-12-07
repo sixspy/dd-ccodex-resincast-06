@@ -11,12 +11,17 @@ createApp({
       tiles: {},
       busyBays: 0,
       lowPails: 0,
+      shadowActive: 0,
+      faultBays: [],
       jobs: [],
       bays: [],
       pails: [],
       samples: [],
       handbook: [],
       molds: [],
+      cureRejections: [],
+      cureDoorLog: [],
+      cureNotice: { text: '', err: false },
       flash: '',
       flashErr: false,
       modal: null,
@@ -44,6 +49,8 @@ createApp({
       this.tiles = m.tiles;
       this.busyBays = m.busy_bays;
       this.lowPails = m.low_pails;
+      this.shadowActive = m.shadow_active || 0;
+      this.faultBays = m.fault_bays || [];
       const j = await RcApi.jobs();
       this.jobs = j.items;
       const b = await RcApi.bays();
@@ -56,6 +63,14 @@ createApp({
       this.handbook = h.sections;
       const molds = await RcApi.molds();
       this.molds = molds.items;
+      try {
+        const rj = await RcApi.cureRejections();
+        this.cureRejections = rj.items;
+        const dl = await RcApi.doorLog();
+        this.cureDoorLog = dl.items;
+      } catch (_) {
+        // 拒条/磁吸日志为增强读取面，旧服务或缺表时不阻塞主界面
+      }
     },
     openPour() { this.modal = 'pour'; },
     openClaim() { this.modal = 'claim'; },
@@ -84,6 +99,50 @@ createApp({
         this.flashErr = true;
       }
     },
+    clearCureNotice() {
+      this.cureNotice = { text: '', err: false };
+    },
+    async _cureAction(promiseFactory, okText) {
+      try {
+        const r = await promiseFactory();
+        this.cureNotice = { text: okText(r), err: false };
+        await this.refresh();
+      } catch (e) {
+        // 拒绝原因必须留在固化页（拒条已由后端落库，refresh 会拉到新记录）
+        this.cureNotice = { text: `操作被拒绝：${e.message}（拒条已记入固化页）`, err: true };
+        try { await this.refresh(); } catch (_) { /* 刷新失败保留就地原因 */ }
+      }
+    },
+    submitCure(payload) {
+      return this._cureAction(
+        () => RcApi.enterCure(payload),
+        (r) => `正式起表成功：工单 ${r.job.job_code} 已进入「固化中」，正式计时行从零开始`,
+      );
+    },
+    submitShadow(payload) {
+      return this._cureAction(
+        () => RcApi.shadowStart(payload),
+        (r) => `影子计时 #${r.timer.id} 已登记：仅作断线期间影子条，不计入固化中，正式栏停 0 秒`,
+      );
+    },
+    submitPromote({ timer_id }) {
+      return this._cureAction(
+        () => RcApi.promoteShadow(timer_id),
+        (r) => `影子 #${r.shadow.id} 已原子升正为正式计时 #${r.timer.id}，断线影子 ${r.shadow.elapsed_seconds} 秒未抬入，正式从 0 起`,
+      );
+    },
+    setDoorState({ bay_id, closed }) {
+      return this._cureAction(
+        () => RcApi.setDoor(bay_id, closed, closed ? '现场关门复位' : '现场开门演练'),
+        () => (closed ? '房门磁吸已记为闭合，探头闸可放行（仍需探头有读数）' : '房门磁吸已记为开启，正式起表将被拒绝'),
+      );
+    },
+    setProbeState({ bay_id, ok }) {
+      return this._cureAction(
+        () => RcApi.setProbe(bay_id, ok, ok ? '按复位口诀重插探头，读数回显' : '标记探头断线'),
+        () => (ok ? '探头状态已恢复为正常；请以温度读数回显为准，再执行起表/升正' : '探头已标记断线：黄灯故障，禁止正式起表'),
+      );
+    },
   },
   template: `
     <div class="rc-shell">
@@ -103,9 +162,14 @@ createApp({
         </header>
         <div v-if="flash" :class="['rc-flash', flashErr ? 'err' : 'ok']">{{ flash }}</div>
         <metric-dashboard v-show="tab==='dash'" :tiles="tiles" :busy-bays="busyBays" :low-pails="lowPails"
+          :fault-bays="faultBays" :shadow-active="shadowActive"
           @open-pour="openPour" @open-claim="openClaim" />
         <jobs-desk v-show="tab==='jobs'" :items="jobs" />
-        <cure-desk v-show="tab==='cure'" :items="bays" />
+        <cure-desk v-show="tab==='cure'" :items="bays" :rejections="cureRejections"
+          :door-log="cureDoorLog" :notice="cureNotice" :active="tab==='cure'"
+          @start-cure="submitCure" @shadow-start="submitShadow" @promote="submitPromote"
+          @set-door="setDoorState" @set-probe="setProbeState" @refresh="refresh"
+          @clear-notice="clearCureNotice" />
         <inventory-desk v-show="tab==='inv'" :items="pails" />
         <qa-desk v-show="tab==='qa'" :items="samples" />
         <handbook-panel v-show="tab==='book'" :sections="handbook" />

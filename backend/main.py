@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -38,14 +39,17 @@ import backend.open_cuts.trial_batch_retail_tag  # noqa: F401
 import backend.open_cuts.vacuum_gate_pour  # noqa: F401
 import backend.open_cuts.wrong_pour_scrap_or_shadow  # noqa: F401
 
-_conn: sqlite3.Connection | None = None
+# 每个工作线程一条连接：同步端点在线程池里并发执行（双工决斗脚本会同时
+# 打两个起表请求），共享单连接会让并发写互相干扰；线程内复用同一连接即可。
+_tls = threading.local()
 
 
 def conn() -> sqlite3.Connection:
-    global _conn
-    if _conn is None:
-        _conn = bootstrap()
-    return _conn
+    c = getattr(_tls, "conn", None)
+    if c is None:
+        c = bootstrap()
+        _tls.conn = c
+    return c
 
 
 app = FastAPI(title=APP_TITLE, version=APP_VERSION)
@@ -123,11 +127,13 @@ def api_metrics_summary(
     authorization: str | None = Header(None), x_token: str | None = Header(None),
 ):
     _user(authorization, x_token)
-    buckets = job_svc.metrics_buckets(conn())
-    bays = bay_svc.list_bays(conn())
+    c = conn()
+    buckets = job_svc.metrics_buckets(c)
+    bays = bay_svc.list_bays(c)
     busy_bays = sum(1 for b in bays if b["status"] != "空闲")
-    pails = pail_svc.list_pails(conn())
+    pails = pail_svc.list_pails(c)
     low_pails = sum(1 for p in pails if float(p["remain_kg"]) < 5)
+    timer_buckets = bay_svc.cure_timer_buckets(c)
     return {
         "ok": True,
         "tiles": {
@@ -139,6 +145,10 @@ def api_metrics_summary(
         "buckets": buckets,
         "busy_bays": busy_bays,
         "low_pails": low_pails,
+        # 影子计时是独立车道：只报计数与故障房，绝不并入「固化中」瓦片
+        "shadow_active": timer_buckets["shadow_running"],
+        "cure_timers": timer_buckets,
+        "fault_bays": bay_svc.fault_bays(c),
     }
 
 
@@ -366,7 +376,102 @@ def api_bays(
     authorization: str | None = Header(None), x_token: str | None = Header(None)
 ):
     _user(authorization, x_token)
-    return {"ok": True, "items": bay_svc.list_bays(conn())}
+    return {"ok": True, "items": bay_svc.list_bay_views(conn())}
+
+
+@app.get("/api/cure/rejections")
+def api_cure_rejections(
+    bay_id: int | None = None,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": bay_svc.list_rejections(conn(), bay_id=bay_id)}
+
+
+@app.get("/api/cure/door-log")
+def api_cure_door_log(
+    bay_id: int | None = None,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": bay_svc.door_log(conn(), bay_id=bay_id)}
+
+
+class ShadowCureBody(BaseModel):
+    job_id: int
+    bay_id: int
+    reason: str = ""
+
+
+@app.post("/api/cure/shadow-start")
+def api_shadow_start(
+    body: ShadowCureBody,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    result = bay_svc.start_shadow_timer(
+        conn(),
+        job_id=body.job_id,
+        bay_id=body.bay_id,
+        operator=user["username"],
+        reason=body.reason,
+    )
+    return {"ok": True, **result}
+
+
+class PromoteBody(BaseModel):
+    note: str = ""
+
+
+@app.post("/api/cure/timers/{timer_id}/promote")
+def api_promote_shadow(
+    timer_id: int,
+    body: PromoteBody | None = None,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    result = bay_svc.promote_shadow_timer(
+        conn(), timer_id, operator=user["username"]
+    )
+    return {"ok": True, **result}
+
+
+class DoorStateBody(BaseModel):
+    closed: bool
+    note: str = ""
+
+
+@app.post("/api/cure/bays/{bay_id}/door")
+def api_set_door(
+    bay_id: int,
+    body: DoorStateBody,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    bay = bay_svc.record_door_event(
+        conn(), bay_id, closed=body.closed, operator=user["username"], note=body.note
+    )
+    return {"ok": True, "bay": bay}
+
+
+class ProbeStateBody(BaseModel):
+    ok: bool
+    note: str = ""
+    live_c: float | None = None
+
+
+@app.post("/api/cure/bays/{bay_id}/probe")
+def api_set_probe(
+    bay_id: int,
+    body: ProbeStateBody,
+    authorization: str | None = Header(None), x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    bay = bay_svc.record_probe_state(
+        conn(), bay_id, ok=body.ok, operator=user["username"],
+        note=body.note, live_c=body.live_c,
+    )
+    return {"ok": True, "bay": bay}
 
 
 @app.get("/api/cure/telemetry")

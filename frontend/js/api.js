@@ -25,9 +25,18 @@ const RcApi = {
     const q = status ? `?status=${encodeURIComponent(status)}` : '';
     return this.json('/api/jobs' + q);
   },
+  jobDetail(jobId) { return this.json(`/api/jobs/${jobId}`); },
   molds() { return this.json('/api/molds'); },
   pails() { return this.json('/api/inventory/pails'); },
   bays() { return this.json('/api/cure/bays'); },
+  cureRejections(bayId) {
+    const q = bayId ? `?bay_id=${bayId}` : '';
+    return this.json('/api/cure/rejections' + q);
+  },
+  doorLog(bayId) {
+    const q = bayId ? `?bay_id=${bayId}` : '';
+    return this.json('/api/cure/door-log' + q);
+  },
   samples(jobId) {
     const q = jobId ? `?job_id=${jobId}` : '';
     return this.json('/api/qa/samples' + q);
@@ -43,6 +52,24 @@ const RcApi = {
   },
   enterCure(body) {
     return this.json('/api/actions/enter-cure', { method: 'POST', body: JSON.stringify(body) });
+  },
+  // 乙路径：断线期间只登记影子计时条
+  shadowStart(body) {
+    return this.json('/api/cure/shadow-start', { method: 'POST', body: JSON.stringify(body) });
+  },
+  // 探头/磁吸恢复后，影子行原子升正（正式行从 0 起）
+  promoteShadow(timerId, body = {}) {
+    return this.json(`/api/cure/timers/${timerId}/promote`, { method: 'POST', body: JSON.stringify(body) });
+  },
+  setDoor(bayId, closed, note = '') {
+    return this.json(`/api/cure/bays/${bayId}/door`, {
+      method: 'POST', body: JSON.stringify({ closed, note }),
+    });
+  },
+  setProbe(bayId, ok, note = '') {
+    return this.json(`/api/cure/bays/${bayId}/probe`, {
+      method: 'POST', body: JSON.stringify({ ok, note }),
+    });
   },
   draftJob(body) {
     return this.json('/api/jobs/draft', { method: 'POST', body: JSON.stringify(body) });

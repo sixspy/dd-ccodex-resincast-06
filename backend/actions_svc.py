@@ -162,7 +162,9 @@ def record_pour_weight(
     )
     if job.get("pail_id"):
         used_kg = pw / 1000.0
-        pail_svc.deduct_remain(conn, int(job["pail_id"]), used_kg, operator)
+        pail_svc.deduct_remain(
+            conn, int(job["pail_id"]), used_kg, operator, job_id=job_id
+        )
     job_svc.append_timeline(conn, job_id, "称重", f"浇注 {pw}g 回称 {rw}g")
     conn.commit()
     return job_svc.get_job(conn, job_id)
@@ -171,22 +173,17 @@ def record_pour_weight(
 def enter_curing(
     conn: sqlite3.Connection, job_id: int, bay_id: int, operator: str
 ) -> dict[str, Any]:
-    job = job_svc.get_job(conn, job_id)
-    if job["status"] != JOB_STATUS_POURING:
-        raise RuleError("须先完成浇注段")
-    if float(job["pour_weight_g"]) <= 0:
-        raise RuleError("缺少浇注重量")
-    now = utc_now()
-    conn.execute(
-        """
-        UPDATE casting_jobs SET status = ?, updated_at = ?, operator = ? WHERE id = ?
-        """,
-        (JOB_STATUS_CURING, now, operator, job_id),
+    """固化起表写口（甲路径）。
+
+    resincast-06 起不再「先把工单 commit 成固化中、再过房位探头闸」——
+    旧顺序会在探头断线时留下已提交的假固化状态与固化开始时间线。
+    现在整个起表委托 ``bay_svc.start_formal_cure`` 在单事务内完成门禁+落账：
+    BAY-S1 探头断线/磁吸开着时抛 RuleError 且正式效果零写入（拒条另落库）。
+    """
+    result = bay_svc.start_formal_cure(
+        conn, job_id=job_id, bay_id=bay_id, operator=operator
     )
-    job_svc.append_timeline(conn, job_id, "固化", "进入固化计时")
-    conn.commit()
-    bay_svc.assign_job_to_bay(conn, bay_id=bay_id, job_id=job_id, operator=operator)
-    return job_svc.get_job(conn, job_id)
+    return result["job"]
 
 
 def enter_demold(conn: sqlite3.Connection, job_id: int, operator: str) -> dict[str, Any]:
